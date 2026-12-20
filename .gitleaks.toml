@@ -1,0 +1,10 @@
+# Extend gitleaks' default rules. The only allowlisted findings are the fixed
+# access-gate test vector in the two test_auth.py files (not a real credential).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Access-gate test vector"
+paths = ['''codebase/(agents|backend/api)/tests/test_auth\.py''']
+regexTarget = "match"
+regexes = ['''VECTOR_TOKEN( = "v1\.1700003600\.[A-Za-z0-9_-]+"|, now=VECTOR_NOW)''']

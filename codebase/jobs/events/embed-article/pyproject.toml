@@ -1,0 +1,29 @@
+[project]
+name = "ag-embed-article"
+version = "0.1.0"
+description = "Cloud Run function: embed a new knowledge article when its Pub/Sub event arrives."
+requires-python = ">=3.13"
+dependencies = [
+  "ag-common",
+  "functions-framework>=3.8,<4",
+]
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff>=0.9"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+ag-common = { path = "../../../packages/common", editable = true }
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

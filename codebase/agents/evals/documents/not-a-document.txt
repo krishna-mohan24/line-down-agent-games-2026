@@ -1,0 +1,2 @@
+Sample data (fictional): a plain-text file. Uploads accept PNG, JPEG and PDF only, so this must be rejected.
+NorthRiver Aluminum supplies Brightline Stamping.

@@ -1,0 +1,19 @@
+# Files gcloud builds submit leaves out of the upload (the build context is codebase/). Keep it in step with
+# .dockerignore: the Python images need only packages/common and their own app folder.
+.gcloudignore
+.git
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/node_modules/
+**/.terraform/
+**/*.db
+**/.env
+**/.env.*
+!**/.env.example
+frontend/
+infra/
+docs/
+scripts/
+docker/

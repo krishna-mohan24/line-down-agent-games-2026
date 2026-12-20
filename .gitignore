@@ -1,0 +1,30 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+node_modules/
+__pycache__/
+.venv/
+.terraform/
+tfplan
+tfplan.txt
+*.tfstate
+*.tfstate.*
+# frontend builds (slates/decks/*/dist stays committed)
+codebase/frontend/dist/
+codebase/frontend/build/
+# python tooling
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+# frontend tooling
+coverage/
+*.tsbuildinfo
+# terraform: commit .terraform.lock.hcl and *.tfvars.example only
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Local implementation plan (working notes, never committed)
+implementation-plan/

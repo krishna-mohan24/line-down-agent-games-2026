@@ -1,0 +1,23 @@
+# Same line endings on Windows, macOS and Linux. Without this, Windows checkouts get CRLF, which breaks
+# shell scripts and Dockerfile RUN lines in Linux containers and makes committed build outputs differ per machine.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# Binary files: never touch
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.webp binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.mp4  binary
+*.woff binary
+*.woff2 binary
+
+# Vendored minified libraries: keep byte for byte
+slates/core/server/vendor/** -text

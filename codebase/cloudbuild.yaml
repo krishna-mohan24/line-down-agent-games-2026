@@ -1,0 +1,20 @@
+# One generic Cloud Build config for every app image. CI (.gitlab-ci.yml, .cloud-build) submits the codebase/ folder
+# as the build context, so Dockerfiles can COPY packages/common, and passes:
+#   _DOCKERFILE  Dockerfile path relative to codebase/, e.g. backend/api/Dockerfile
+#   _IMAGE       full image name, e.g. us-central1-docker.pkg.dev/<project>/ag-apps/backend:<commit sha>
+# The build runs as its own service account (ag-build). Such a build must send its logs to Cloud Logging or to a
+# user-owned bucket; it uses the bucket (CI passes --gcs-log-dir gs://<build bucket>/logs), where ag-build has
+# storage.admin from Terraform, so no project-level logging role is needed. CI polls the status and prints the log of
+# a failed build.
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    env:
+      - DOCKER_BUILDKIT=1
+    args: ["build", "-f", "$_DOCKERFILE", "-t", "$_IMAGE", "."]
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "$_IMAGE"]
+options:
+  logging: GCS_ONLY
+timeout: 1200s

@@ -1,0 +1,102 @@
+/*
+ * Miracle corporate brand tokens, light + dark. This file is the source of truth for color, radius and
+ * elevation: index.css maps these variables to Tailwind utilities (bg-surface-container, text-on-surface, ...).
+ *
+ * Contrast (WCAG 2.x, measured from the hex values):
+ *   #232527 on #ffffff 15.3:1 · #ffffff on #0d416b 10.6:1 · #ffffff on #2368a0 5.9:1
+ *   #00aae7 on #232527 5.8:1  · #00aae7 on #ffffff 2.6:1 (so light blue never carries text on white)
+ *   #8c8c8c on #ffffff 3.4:1 (icons and large text only; body-size muted text uses --ui-muted-text)
+ */
+:root {
+  /* Brand palette (raw). Components use the role tokens below, not these. */
+  --brand-dark-blue: #0d416b;
+  --brand-medium-blue: #2368a0;
+  --brand-light-blue: #00aae7;
+  --brand-red: #ef4048;
+  --brand-black: #232527;
+  --brand-white: #ffffff;
+  --brand-dark-grey: #8c8c8c;
+  --brand-light-grey: #b7b2b3;
+
+  /* Surfaces: white base, light-grey tints (10–15 %) for secondary areas such as the sidebar. */
+  --ui-background: var(--brand-white);
+  --ui-surface: var(--brand-white);
+  --ui-surface-container-low: color-mix(in srgb, var(--brand-light-grey) 8%, var(--brand-white));
+  --ui-surface-container: color-mix(in srgb, var(--brand-light-grey) 12%, var(--brand-white));
+  --ui-surface-container-high: color-mix(in srgb, var(--brand-light-grey) 18%, var(--brand-white));
+  --ui-surface-container-highest: color-mix(in srgb, var(--brand-light-grey) 28%, var(--brand-white));
+
+  /* Text. Muted text is Dark Grey pulled toward Black so body-size copy keeps ≥4.5:1 on white and the sidebar tint. */
+  --ui-on-surface: var(--brand-black);
+  --ui-on-surface-variant: color-mix(in srgb, var(--brand-dark-grey) 70%, var(--brand-black));
+  --ui-muted-icon: var(--brand-dark-grey);
+
+  /* Borders, dividers, disabled. */
+  --ui-outline: var(--brand-light-grey);
+  --ui-outline-variant: color-mix(in srgb, var(--brand-light-grey) 45%, transparent);
+
+  /* Interactive. Filled controls are Medium Blue (white text 5.9:1), pressed/hover Dark Blue;
+     Light Blue is the focus / active / selected accent. */
+  --ui-primary: var(--brand-medium-blue);
+  --ui-primary-hover: var(--brand-dark-blue);
+  --ui-on-primary: var(--brand-white);
+  --ui-primary-container: color-mix(in srgb, var(--brand-light-blue) 12%, var(--brand-white));
+  --ui-on-primary-container: var(--brand-dark-blue);
+  --ui-accent: var(--brand-light-blue);
+  --ui-heading: var(--brand-dark-blue);
+
+  /* Alerts / destructive. Red for icons, borders and badges; a darker red for text on light tints. */
+  --ui-error: var(--brand-red);
+  --ui-error-container: color-mix(in srgb, var(--brand-red) 10%, var(--brand-white));
+  --ui-on-error-container: color-mix(in srgb, var(--brand-red) 65%, var(--brand-black));
+  --ui-success: var(--brand-medium-blue);
+
+  --ui-scrim: rgb(35 37 39 / 0.4);
+  --ui-inverse-surface: var(--brand-black);
+  --ui-inverse-on-surface: var(--brand-white);
+  --ui-code-surface: color-mix(in srgb, var(--brand-light-grey) 8%, var(--brand-white));
+
+  /* Elevation: crisp borders carry structure; shadows stay small and neutral. */
+  --ui-shadow-composer: 0 1px 2px 0 rgb(35 37 39 / 0.06);
+  --ui-shadow-menu: 0 4px 12px 0 rgb(35 37 39 / 0.12), 0 1px 2px 0 rgb(35 37 39 / 0.08);
+
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+}
+
+.dark {
+  /* Dark theme: Black base with light-grey tints; Light Blue becomes the primary (5.8:1 on Black). */
+  --ui-background: var(--brand-black);
+  --ui-surface: var(--brand-black);
+  --ui-surface-container-low: color-mix(in srgb, var(--brand-light-grey) 6%, var(--brand-black));
+  --ui-surface-container: color-mix(in srgb, var(--brand-light-grey) 10%, var(--brand-black));
+  --ui-surface-container-high: color-mix(in srgb, var(--brand-light-grey) 15%, var(--brand-black));
+  --ui-surface-container-highest: color-mix(in srgb, var(--brand-light-grey) 22%, var(--brand-black));
+
+  --ui-on-surface: #f2f2f2;
+  --ui-on-surface-variant: var(--brand-light-grey);
+  --ui-muted-icon: var(--brand-light-grey);
+
+  --ui-outline: var(--brand-dark-grey);
+  --ui-outline-variant: color-mix(in srgb, var(--brand-light-grey) 25%, transparent);
+
+  --ui-primary: var(--brand-light-blue);
+  --ui-primary-hover: color-mix(in srgb, var(--brand-light-blue) 80%, var(--brand-white));
+  --ui-on-primary: var(--brand-black);
+  --ui-primary-container: color-mix(in srgb, var(--brand-light-blue) 18%, var(--brand-black));
+  --ui-on-primary-container: color-mix(in srgb, var(--brand-light-blue) 45%, var(--brand-white));
+  --ui-accent: var(--brand-light-blue);
+  --ui-heading: var(--brand-white);
+
+  --ui-error: var(--brand-red);
+  --ui-error-container: color-mix(in srgb, var(--brand-red) 18%, var(--brand-black));
+  --ui-on-error-container: color-mix(in srgb, var(--brand-red) 30%, var(--brand-white));
+  --ui-success: var(--brand-light-blue);
+
+  --ui-scrim: rgb(0 0 0 / 0.6);
+  --ui-inverse-surface: #f2f2f2;
+  --ui-inverse-on-surface: var(--brand-black);
+  --ui-code-surface: color-mix(in srgb, var(--brand-light-grey) 6%, var(--brand-black));
+
+  --ui-shadow-composer: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+  --ui-shadow-menu: 0 4px 12px 0 rgb(0 0 0 / 0.4), 0 1px 2px 0 rgb(0 0 0 / 0.5);
+}

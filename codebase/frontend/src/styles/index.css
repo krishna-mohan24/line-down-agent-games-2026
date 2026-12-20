@@ -1,0 +1,267 @@
+@import 'tailwindcss';
+@import './tokens.css';
+@import './animations.css';
+
+/* Theme is class-based (ThemeProvider + the pre-paint script in index.html toggle .dark on <html>). */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Map brand role tokens (tokens.css) to Tailwind utilities. `inline` keeps the var() references so light/dark switch at runtime. */
+@theme inline {
+  --color-background: var(--ui-background);
+  --color-surface: var(--ui-surface);
+  --color-surface-container-low: var(--ui-surface-container-low);
+  --color-surface-container: var(--ui-surface-container);
+  --color-surface-container-high: var(--ui-surface-container-high);
+  --color-surface-container-highest: var(--ui-surface-container-highest);
+  --color-on-surface: var(--ui-on-surface);
+  --color-on-surface-variant: var(--ui-on-surface-variant);
+  --color-outline: var(--ui-outline);
+  --color-outline-variant: var(--ui-outline-variant);
+  --color-primary: var(--ui-primary);
+  --color-primary-hover: var(--ui-primary-hover);
+  --color-accent: var(--ui-accent);
+  --color-heading: var(--ui-heading);
+  --color-muted-icon: var(--ui-muted-icon);
+  --color-on-primary: var(--ui-on-primary);
+  --color-primary-container: var(--ui-primary-container);
+  --color-on-primary-container: var(--ui-on-primary-container);
+  --color-error: var(--ui-error);
+  --color-error-container: var(--ui-error-container);
+  --color-on-error-container: var(--ui-on-error-container);
+  --color-success: var(--ui-success);
+  --color-scrim: var(--ui-scrim);
+  --color-inverse-surface: var(--ui-inverse-surface);
+  --color-inverse-on-surface: var(--ui-inverse-on-surface);
+  --color-code-surface: var(--ui-code-surface);
+
+  --font-sans: 'Poppins', sans-serif;
+  /* Code itself stays monospaced (system fonts); every UI label around it uses Poppins. */
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Enterprise geometry: cards 10px, controls (buttons, inputs, nav rows, menus) 8px, chips and badges 6px. */
+  --radius-card: 10px;
+  --radius-control: 8px;
+  --radius-chip: 6px;
+
+  --shadow-composer: var(--ui-shadow-composer);
+  --shadow-menu: var(--ui-shadow-menu);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    background: var(--ui-background);
+    color: var(--ui-on-surface);
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition:
+      background-color 200ms var(--ease-emphasized),
+      color 200ms var(--ease-emphasized);
+  }
+
+  /* Form controls inherit Poppins instead of the browser's default UI font. */
+  button,
+  input,
+  textarea,
+  select {
+    font-family: inherit;
+  }
+
+  /* Focus ring, keyboard only: Light Blue accent. */
+  :focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--brand-light-blue) 28%, transparent);
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--ui-outline-variant) transparent;
+  }
+}
+
+/* ---------- Answer markdown ---------- */
+.answer {
+  overflow-wrap: anywhere;
+}
+.answer > * + * {
+  margin-top: 0.85em;
+}
+.answer > * {
+  animation: fade-in 320ms var(--ease-emphasized) both;
+}
+.answer h1,
+.answer h2,
+.answer h3,
+.answer h4 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.2em;
+  color: var(--ui-heading);
+}
+.answer h1 {
+  font-size: 1.5rem;
+}
+.answer h2 {
+  font-size: 1.3rem;
+}
+.answer h3 {
+  font-size: 1.125rem;
+}
+.answer ul,
+.answer ol {
+  padding-left: 1.4em;
+}
+.answer ul {
+  list-style: disc;
+}
+.answer ol {
+  list-style: decimal;
+}
+.answer li + li {
+  margin-top: 0.3em;
+}
+.answer a {
+  color: var(--ui-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.answer strong {
+  font-weight: 600;
+}
+.answer blockquote {
+  border-left: 3px solid var(--ui-accent);
+  padding-left: 1em;
+  color: var(--ui-on-surface-variant);
+}
+.answer :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background: var(--ui-surface-container-high);
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+}
+.answer table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.9375rem;
+}
+.answer .table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--ui-outline-variant);
+  border-radius: var(--radius-card);
+}
+.answer th,
+.answer td {
+  text-align: left;
+  padding: 0.55em 0.8em;
+  border-bottom: 1px solid var(--ui-outline-variant);
+}
+.answer tr:last-child td {
+  border-bottom: none;
+}
+.answer th {
+  font-weight: 500;
+  background: var(--ui-surface-container);
+}
+.answer hr {
+  border: none;
+  border-top: 1px solid var(--ui-outline-variant);
+}
+
+/* ---------- Code highlighting (rehype-highlight → .hljs-* classes) ---------- */
+.hljs {
+  color: var(--ui-on-surface);
+}
+.hljs-comment,
+.hljs-quote {
+  color: #6e7781;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-built_in,
+.hljs-meta .hljs-keyword {
+  color: #2368a0;
+}
+.hljs-string,
+.hljs-attr,
+.hljs-template-tag,
+.hljs-regexp {
+  color: #0a7f44;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #b35900;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #0d416b;
+}
+.hljs-type,
+.hljs-title.class_,
+.hljs-variable.language_ {
+  color: #c2323a;
+}
+.hljs-meta,
+.hljs-tag,
+.hljs-name {
+  color: #57606a;
+}
+.dark .hljs-comment,
+.dark .hljs-quote {
+  color: #8b949e;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-built_in,
+.dark .hljs-meta .hljs-keyword {
+  color: #00aae7;
+}
+.dark .hljs-string,
+.dark .hljs-attr,
+.dark .hljs-template-tag,
+.dark .hljs-regexp {
+  color: #7ee2a8;
+}
+.dark .hljs-number,
+.dark .hljs-literal,
+.dark .hljs-symbol,
+.dark .hljs-bullet {
+  color: #ffb77c;
+}
+.dark .hljs-title,
+.dark .hljs-title.function_,
+.dark .hljs-section {
+  color: #7fd4f3;
+}
+.dark .hljs-type,
+.dark .hljs-title.class_,
+.dark .hljs-variable.language_ {
+  color: #f7898e;
+}
+.dark .hljs-meta,
+.dark .hljs-tag,
+.dark .hljs-name {
+  color: #9aa4ad;
+}

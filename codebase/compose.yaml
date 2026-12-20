@@ -1,0 +1,166 @@
+# The whole stack on your laptop. Start it with `python3 scripts/dev.py up` (Windows: `py scripts/dev.py up`),
+# which checks your setup first, or with `docker compose up --build` from this folder.
+#
+# Only Vertex AI is called in the cloud, with your own gcloud login (Application Default Credentials), mounted
+# read-only into the Python containers. Values come from codebase/.env (copy .env.example).
+
+name: agent-games
+
+x-gcp-env: &gcp-env
+  GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:?Set GOOGLE_CLOUD_PROJECT in codebase/.env}
+  GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-global}
+  GOOGLE_GENAI_USE_VERTEXAI: "true"
+  GOOGLE_APPLICATION_CREDENTIALS: /gcloud/application_default_credentials.json
+  EMBEDDING_MODEL: ${EMBEDDING_MODEL:-gemini-embedding-001}
+  EMBEDDING_LOCATION: ${EMBEDDING_LOCATION:-us-central1}
+  EMBEDDINGS_FAKE: ${EMBEDDINGS_FAKE:-false}
+  LOG_FORMAT: ${LOG_FORMAT:-text}
+
+x-app-db-env: &app-db-env
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: app
+  DB_USER: app
+  DB_PASSWORD: ${APP_DB_PASSWORD:-changeme-local}
+
+# Shared access password for the sign-in gate (backend + agents must agree). Local only: plain http, so no Secure cookie.
+x-auth-env: &auth-env
+  APP_PASSWORD: ${APP_PASSWORD:-local-dev-password}
+  AUTH_COOKIE_SECURE: "false"
+
+x-python-service: &python-service
+  # On Linux the gcloud credentials file is only readable by your user: dev.py sets HOST_UID so containers run as you.
+  user: "${HOST_UID:-10001}"
+  volumes:
+    - ${GCLOUD_CONFIG_DIR:-~/.config/gcloud}:/gcloud:ro
+  restart: "no"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-changeme-local}
+      AGENTS_DB_PASSWORD: ${AGENTS_DB_PASSWORD:-changeme-local}
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      # Over TCP on purpose: during first-run init Postgres answers on its socket only, before init.sh has finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: alembic upgrade head + seed (the same image and command as the ag-db-migrate Cloud Run job)
+  migrate:
+    <<: *python-service
+    image: ag-backend:local
+    build: { context: ., dockerfile: backend/api/Dockerfile }
+    command: ["python", "-m", "app.migrate"]
+    environment:
+      <<: *app-db-env
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # One-shot: a new named volume is owned by root, and the backend runs as an unprivileged user (HOST_UID), so open
+  # the documents folder for writing before the backend starts.
+  documents-init:
+    image: ag-backend:local
+    build: { context: ., dockerfile: backend/api/Dockerfile }
+    user: "0"
+    command: ["sh", "-c", "chmod 1777 /data/documents"]
+    volumes:
+      - documents:/data/documents
+    restart: "no"
+
+  backend:
+    <<: *python-service
+    image: ag-backend:local
+    build: { context: ., dockerfile: backend/api/Dockerfile }
+    restart: unless-stopped
+    environment:
+      <<: [*app-db-env, *gcp-env, *auth-env]
+      EVENTS_MODE: http
+      EVENTS_HTTP_URL: http://embed-article:8082/
+      JOBS_MODE: local
+      # Uploaded documents: empty DOCUMENTS_BUCKET = store them in DOCUMENTS_DIR (a named volume); the cloud sets the bucket.
+      DOCUMENTS_BUCKET: ${DOCUMENTS_BUCKET:-}
+      DOCUMENTS_DIR: /data/documents
+    volumes:
+      - ${GCLOUD_CONFIG_DIR:-~/.config/gcloud}:/gcloud:ro
+      - documents:/data/documents
+    ports: ["8080:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      documents-init: { condition: service_completed_successfully }
+      embed-article: { condition: service_started }
+
+  agents:
+    <<: *python-service
+    image: ag-agents:local
+    build: { context: ., dockerfile: agents/Dockerfile }
+    restart: unless-stopped
+    environment:
+      <<: [*gcp-env, *auth-env]
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: agents
+      DB_USER: agents
+      DB_PASSWORD: ${AGENTS_DB_PASSWORD:-changeme-local}
+      BACKEND_BASE_URL: http://backend:8080
+      AGENT_MODEL: ${AGENT_MODEL:-gemini-3.5-flash}
+      LIGHT_MODEL: ${LIGHT_MODEL:-gemini-3.5-flash-lite}
+      STRONG_MODEL: ${STRONG_MODEL:-gemini-3.1-pro-preview}
+      ENABLE_TRACING: "false"
+      PORT: "8081"
+    ports: ["8081:8081"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      backend: { condition: service_started }
+
+  # Cloud Run function locally: the backend POSTs Pub/Sub push envelopes to it (EVENTS_MODE=http)
+  embed-article:
+    <<: *python-service
+    image: ag-embed-article:local
+    build: { context: ., dockerfile: jobs/events/embed-article/Dockerfile }
+    restart: unless-stopped
+    environment:
+      <<: [*app-db-env, *gcp-env]
+      PORT: "8082"
+    ports: ["8082:8082"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  # Cloud Run job locally: runs once after the seed (embeds it); run again with `docker compose run --rm reindex`
+  reindex:
+    <<: *python-service
+    image: ag-reindex-knowledge:local
+    build: { context: ., dockerfile: jobs/scheduled/reindex-knowledge/Dockerfile }
+    environment:
+      <<: [*app-db-env, *gcp-env]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: ["sh", "-c", "npm install --no-audit --no-fund && npm run dev -- --host 0.0.0.0 --port 5173"]
+    environment:
+      VITE_PROXY_API: http://backend:8080
+      VITE_PROXY_AGENTS: http://agents:8081
+      # Host file changes don't raise events inside the container on macOS/Windows; poll so edits hot-reload.
+      VITE_USE_POLLING: "true"
+    ports: ["5173:5173"]
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      agents: { condition: service_started }
+
+volumes:
+  pgdata:
+  documents:
+  frontend_node_modules:

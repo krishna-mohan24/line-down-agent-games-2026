@@ -1,0 +1,79 @@
+{
+ "contract": {
+  "title": "Apex Motors Standard Purchase Terms",
+  "version": "2024-01",
+  "effective_date": "2024-01-01"
+ },
+ "supplier_refs": [
+  "SUP-BRIGHTLINE",
+  "SUP-CORVAN",
+  "SUP-HALVORSEN",
+  "SUP-PINECREST"
+ ],
+ "clauses": [
+  {
+   "clause_no": "5.1",
+   "heading": "Payment terms",
+   "topics": [
+    "payment"
+   ],
+   "body": "The Buyer shall pay each undisputed invoice within 60 days of receiving it. An invoice is received only when it names the purchase order number and the delivery note number. If the Buyer disputes part of an invoice, it shall pay the undisputed part on time and tell the Supplier in writing which part it disputes and why."
+  },
+  {
+   "clause_no": "6.1",
+   "heading": "Warranty",
+   "topics": [
+    "warranty"
+   ],
+   "body": "The Supplier warrants that all goods will conform to the agreed specification and will be free from defects in material and workmanship for 24 months after delivery to the Buyer's plant. The Supplier shall repair or replace any defective goods at its own cost within 10 business days of the Buyer's written claim."
+  },
+  {
+   "clause_no": "7.2",
+   "heading": "Notice of supply disruption",
+   "topics": [
+    "notification"
+   ],
+   "body": "The Supplier shall notify the Buyer in writing immediately, and in any case within 24 hours, of any event that may interrupt or delay the supply of goods to the Buyer. This duty covers events at the Supplier's own sites and events at any of its sub-suppliers. The notice shall describe the event, the goods and plants affected, and the Supplier's first estimate of the length of the interruption."
+  },
+  {
+   "clause_no": "7.3",
+   "heading": "Recovery assistance",
+   "topics": [
+    "recovery"
+   ],
+   "body": "After giving notice under clause 7.2, the Supplier shall give the Buyer a written recovery plan within 3 business days. The plan shall state how and when supply will be restored. The Supplier shall give the Buyer reasonable help to restore supply, including access to the facts about the affected sub-supplier and its stock of the affected goods."
+  },
+  {
+   "clause_no": "8.1",
+   "heading": "Force majeure",
+   "topics": [
+    "force_majeure"
+   ],
+   "body": "The Supplier is excused from a delay in delivery only if the delay is caused by an event beyond its reasonable control that could not have been avoided by dual sourcing or by holding safety stock. The failure of a sub-supplier does not by itself excuse the Supplier. The Supplier shall tell the Buyer in writing when it relies on this clause and shall take every reasonable step to limit the delay."
+  },
+  {
+   "clause_no": "8.4",
+   "heading": "Cover and chargeback",
+   "topics": [
+    "cover"
+   ],
+   "body": "If the Supplier fails to deliver on time, the Buyer may buy replacement parts from another source. The Supplier shall pay the Buyer the reasonable extra cost of the replacement parts compared with the price under this agreement. The Buyer shall give the Supplier a written statement of that extra cost with its supporting invoices."
+  },
+  {
+   "clause_no": "11.1",
+   "heading": "Confidentiality",
+   "topics": [
+    "confidentiality"
+   ],
+   "body": "Each party shall keep the other party's drawings, specifications, prices and volume forecasts confidential and shall use them only to perform this agreement. This duty lasts for 5 years after the agreement ends. It does not apply to information that is already public or that the law requires a party to disclose."
+  },
+  {
+   "clause_no": "12.2",
+   "heading": "Termination for cause",
+   "topics": [
+    "termination"
+   ],
+   "body": "The Buyer may end this agreement by written notice if the Supplier commits a serious breach and does not remedy it within 30 days of the Buyer's written request. The Buyer may also end it at once by written notice if the Supplier becomes insolvent. Termination does not affect rights that arose before it."
+  }
+ ]
+}

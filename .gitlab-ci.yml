@@ -1,0 +1,565 @@
+# CI/CD for an Agent Games 2026 team repo on MARS.
+#
+# Triggers:
+#   - Merge requests: infra validate/policy/plan and the app tests run, so reviewers see the Terraform plan and test
+#     results before merging. Nothing is built, applied or deployed here.
+#   - The main branch (a push or merge to main, or "Run pipeline" on main): the same checks, then
+#       * infra:apply is offered as a MANUAL job (codebase/infra changed);
+#       * each app whose folder (or codebase/packages/common) changed is built with Cloud Build and deployed to dev
+#         AUTOMATICALLY. "Run pipeline" on main builds and deploys everything.
+#     When codebase/infra changed too, the app builds and the frontend deploy wait until someone runs infra:apply, so
+#     an app never deploys against infrastructure that is not there yet.
+# Other branch pushes without an open merge request do not run pipelines.
+# Optional: set a masked GITLAB_BOT_TOKEN variable (api scope) to have the plan also posted as a merge request comment.
+#
+# Terraform validate/plan/apply for codebase/infra comes from the CloudOps CI/CD Catalog component
+# cloudops/devops/gcp-reusable-flows/terraform-plan-apply, pinned to an exact version. Every job that talks to Google
+# Cloud signs in with GitLab OIDC -> Workload Identity Federation -> the repo's CI service account (.gcp-auth below
+# for gcloud jobs). There are no service account keys anywhere.
+#
+# Project CI/CD variables (Settings -> CI/CD -> Variables). CloudOps' onboarding supplies all but the two network ones;
+# the team adds TF_VAR_network and TF_VAR_subnetwork (not protected), read from the Google Cloud console's
+# "Subnets shared to my project" page:
+#   WIF_PROVIDER           projects/<seed project number>/locations/global/workloadIdentityPools/gitlab/providers/<p>
+#   WIF_AUDIENCE           https://iam.googleapis.com/<WIF_PROVIDER>
+#   PLATFORM_CI_SA         the repo's CI service account email
+#   TF_VAR_project_id      the team's GCP project ID
+#   TF_VAR_network         shared VPC network: projects/<host>/global/networks/<name>
+#   TF_VAR_subnetwork      shared VPC subnet:  projects/<host>/regions/us-central1/subnetworks/<name>
+#   TF_STATE_BUCKET        the shared Terraform state bucket
+#   TF_STATE_PREFIX        this repo's prefix in that bucket, e.g. agent-games-NNN/terraform
+# None of these is a secret, but none is committed either: the same file works in every team repo.
+#
+# One secret the TEAM sets (masked, hidden and protected; used on main only, so merge requests don't need it):
+#   APP_PASSWORD           the shared access password for the app's sign-in screen and APIs. deploy:app-password
+#                          copies it into Secret Manager (ag-app-password); backend and agents read it from there.
+#                          At least 12 characters; GitLab masking allows letters, digits and @ : . ~ - _ + / =.
+#                          To rotate it: change the variable, then "Run pipeline" on main (everyone is signed out).
+#
+# First deployment of a new project: codebase/infra/README.md, "First deployment".
+#
+# The instance runner has the tag marsrunners and does not run untagged jobs, so every job needs the tag.
+
+default:
+  tags: [marsrunners]
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+    - when: never
+
+# preflight runs in GitLab's built-in .pre stage, which always runs first and is not listed here.
+# Jobs with `needs:` start as soon as what they need is done; the stage order is the fallback. apply comes before
+# build because a job can only `need` a job in its own or an earlier stage.
+stages:
+  - validate
+  - test
+  - plan
+  - apply
+  - build
+  - deploy
+
+variables:
+  TF_VERSION: "1.15.8"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_VAR_ci_service_account: $PLATFORM_CI_SA
+  # Names come from here and from codebase/infra/locals.tf; keep the two in step.
+  REGION: us-central1
+  PREFIX: ag
+  AR_REPO: "${REGION}-docker.pkg.dev/${TF_VAR_project_id}/${PREFIX}-apps"
+  BUILD_SA: "${PREFIX}-build@${TF_VAR_project_id}.iam.gserviceaccount.com"
+  CLOUDSDK_CORE_DISABLE_PROMPTS: "1"
+
+include:
+  - component: $CI_SERVER_FQDN/cloudops/devops/gcp-reusable-flows/terraform-plan-apply@1.0.0
+    inputs:
+      name-prefix: "infra:"
+      tf-root: codebase/infra
+      tf-version: "${TF_VERSION}"
+      backend-bucket: "${TF_STATE_BUCKET}"
+      backend-prefix: "${TF_STATE_PREFIX}"
+
+# Path lists for `rules: changes`, shared through YAML anchors.
+.paths:
+  infra: &paths-infra
+    - codebase/infra/**/*
+    - .gitlab-ci.yml
+  policy: &paths-policy
+    - codebase/infra/**/*
+    - .gitlab-ci.yml
+    - .agents/skills/terraform-gcp/**/*
+    - .github/**/*
+    - .cursor/**/*
+  common: &paths-common
+    - codebase/packages/common/**/*
+  backend: &paths-backend
+    - codebase/backend/**/*
+    - codebase/packages/common/**/*
+    - codebase/cloudbuild.yaml
+  agents: &paths-agents
+    - codebase/agents/**/*
+    - codebase/cloudbuild.yaml
+  reindex: &paths-reindex
+    - codebase/jobs/scheduled/reindex-knowledge/**/*
+    - codebase/packages/common/**/*
+    - codebase/cloudbuild.yaml
+  embed: &paths-embed
+    - codebase/jobs/events/embed-article/**/*
+    - codebase/packages/common/**/*
+    - codebase/cloudbuild.yaml
+  frontend: &paths-frontend
+    - codebase/frontend/**/*
+    - .gitlab-ci.yml
+  seed: &paths-seed
+    - codebase/backend/**/*
+    - codebase/jobs/scheduled/reindex-knowledge/**/*
+    - codebase/packages/common/**/*
+    - codebase/cloudbuild.yaml
+
+# Fails early with a readable message when a variable is missing. Without it, a missing WIF variable shows up as an
+# opaque STS "invalid audience" error, and a missing state variable as Terraform asking for backend settings.
+preflight:
+  stage: .pre
+  image: alpine:3.22
+  script:
+    - |
+      missing=""
+      for v in WIF_PROVIDER WIF_AUDIENCE PLATFORM_CI_SA TF_VAR_project_id TF_VAR_network \
+               TF_VAR_subnetwork TF_STATE_BUCKET TF_STATE_PREFIX; do
+        if [ -z "$(printenv "$v" || true)" ]; then missing="$missing $v"; fi
+      done
+      if [ -n "$missing" ]; then
+        echo "Missing CI/CD variables:$missing"
+        echo "Set them in Settings -> CI/CD -> Variables (see the header of .gitlab-ci.yml and codebase/infra/README.md)."
+        echo "Set them in Settings → CI/CD → Variables (see codebase/infra/README.md)."
+        exit 1
+      fi
+      echo "All required CI/CD variables are set."
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Google Cloud sign-in for gcloud jobs: GitLab OIDC token -> Workload Identity Federation -> the CI service account.
+# Same external_account file as the terraform-plan-apply component (absolute credential_source.file). The quota
+# project is set with `gcloud config set billing/quota_project`; never export GOOGLE_CLOUD_QUOTA_PROJECT (G8).
+# ---------------------------------------------------------------------------------------------------------------------
+.gcp-auth:
+  image: gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+  id_tokens:
+    GITLAB_OIDC_TOKEN:
+      aud: ${WIF_AUDIENCE}
+  before_script:
+    - echo "${GITLAB_OIDC_TOKEN}" > "${CI_PROJECT_DIR}/.gcp_oidc_token"
+    - |
+      cat > "${CI_PROJECT_DIR}/gcp-federation-config.json" <<EOF
+      {
+        "universe_domain": "googleapis.com",
+        "type": "external_account",
+        "audience": "//iam.googleapis.com/${WIF_PROVIDER}",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "token_url": "https://sts.googleapis.com/v1/token",
+        "credential_source": {
+          "file": "${CI_PROJECT_DIR}/.gcp_oidc_token"
+        },
+        "service_account_impersonation_url": "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${PLATFORM_CI_SA}:generateAccessToken"
+      }
+      EOF
+    - export GOOGLE_APPLICATION_CREDENTIALS="${CI_PROJECT_DIR}/gcp-federation-config.json"
+    - gcloud auth login --cred-file="${GOOGLE_APPLICATION_CREDENTIALS}" --quiet
+    - gcloud config set project "${TF_VAR_project_id}"
+    - gcloud config set billing/quota_project "${TF_VAR_project_id}"
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Infra
+# ---------------------------------------------------------------------------------------------------------------------
+"infra:validate":
+  rules:
+    - changes: *paths-infra
+
+# Guardrails G1-G17 (codebase/infra/AGENTS.md) and the agent-knowledge docs. Needs no Google Cloud access.
+"infra:policy":
+  stage: validate
+  image: python:3.13-alpine
+  needs: []
+  script:
+    - python codebase/infra/tools/policy_check.py --check-docs
+  rules:
+    - changes: *paths-policy
+
+"infra:plan":
+  needs: ["infra:validate", "infra:policy"]
+  resource_group: infra-dev
+  environment:
+    name: dev
+    action: prepare
+  rules:
+    - changes: *paths-infra
+
+# A person reviews the plan job's output, then starts apply by hand. Apply uses the plan job's saved plan file. If an
+# apply fails part-way, re-run the pipeline for a fresh plan instead of retrying apply: the old plan is stale.
+"infra:apply":
+  resource_group: infra-dev
+  environment:
+    name: dev
+  rules:
+    # Apply is offered on main only, never on a merge request pipeline.
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-infra
+      when: manual
+  allow_failure: false
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Test (merge requests and main)
+# ---------------------------------------------------------------------------------------------------------------------
+# Tests never call Google Cloud: embeddings are faked. Only the backend tests need Postgres (below); the agents tests
+# keep sessions in in-memory SQLite (codebase/agents/tests/conftest.py).
+.python-test:
+  stage: test
+  image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+  needs: []
+  variables:
+    EMBEDDINGS_FAKE: "true"
+    UV_CACHE_DIR: "${CI_PROJECT_DIR}/.uv-cache"
+    UV_LINK_MODE: copy
+  cache:
+    key: "uv-${CI_JOB_NAME}"
+    paths:
+      - .uv-cache
+  script:
+    - cd "${APP_DIR}"
+    - uv sync --frozen
+    - uv run ruff check .
+    - uv run pytest -q
+
+"test:common":
+  extends: .python-test
+  variables:
+    APP_DIR: codebase/packages/common
+  rules:
+    - changes: *paths-common
+
+"test:backend":
+  extends: .python-test
+  services:
+    - name: pgvector/pgvector:pg17
+      alias: postgres
+  variables:
+    APP_DIR: codebase/backend/api
+    POSTGRES_USER: app
+    POSTGRES_PASSWORD: app
+    POSTGRES_DB: app
+    # API tests run the real migrations against the pgvector service (its user is a superuser, so CREATE EXTENSION
+    # works). Without a reachable database they skip instead of failing.
+    TEST_DATABASE_URL: postgresql+asyncpg://app:app@postgres:5432/app
+  rules:
+    - changes: *paths-backend
+
+"test:agents":
+  extends: .python-test
+  variables:
+    APP_DIR: codebase/agents
+  rules:
+    - changes: *paths-agents
+
+"test:reindex-knowledge":
+  extends: .python-test
+  variables:
+    APP_DIR: codebase/jobs/scheduled/reindex-knowledge
+  rules:
+    - changes: *paths-reindex
+
+"test:embed-article":
+  extends: .python-test
+  variables:
+    APP_DIR: codebase/jobs/events/embed-article
+  rules:
+    - changes: *paths-embed
+
+"test:frontend":
+  stage: test
+  image: node:22-alpine
+  needs: []
+  cache:
+    key:
+      files:
+        - codebase/frontend/package-lock.json
+    paths:
+      - codebase/frontend/.npm
+  script:
+    - cd codebase/frontend
+    - npm ci --cache .npm --prefer-offline
+    - npm run lint
+    - npm test
+    # tsc -b (typecheck) + vite build. No VITE_* variables: the UI calls /api and /agents on its own origin (the LB).
+    - npm run build
+  artifacts:
+    paths:
+      - codebase/frontend/dist
+    expire_in: 1 week
+  rules:
+    - changes: *paths-frontend
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Build (main only): Cloud Build builds codebase/ with the app's Dockerfile and pushes
+# ${AR_REPO}/<name>:${CI_COMMIT_SHA}. Submitted with --async and polled, because a synchronous submit streams logs
+# and can fail with exit 1 even when the build succeeds. The build runs as the ag-build service account; its source
+# and its log live in the bucket labelled role=build-source (codebase/infra), and a failed build's log is printed.
+# Each build job also needs infra:apply when that manual job is in the pipeline, so it waits for the apply.
+# ---------------------------------------------------------------------------------------------------------------------
+.cloud-build:
+  extends: .gcp-auth
+  stage: build
+  script:
+    - |
+      set -eu
+      STAGING="$(gcloud storage buckets list --filter='labels.role=build-source' --format='value(name)' | head -n 1)"
+      if [ -z "${STAGING}" ]; then
+        echo "No bucket labelled role=build-source in ${TF_VAR_project_id}. Run infra:apply first (codebase/infra/README.md)."
+        exit 1
+      fi
+      IMAGE="${AR_REPO}/${IMAGE_NAME}:${CI_COMMIT_SHA}"
+      echo "Building ${IMAGE} from codebase/${DOCKERFILE}"
+      BUILD_ID="$(gcloud builds submit codebase \
+        --config codebase/cloudbuild.yaml \
+        --substitutions "_DOCKERFILE=${DOCKERFILE},_IMAGE=${IMAGE}" \
+        --service-account "projects/${TF_VAR_project_id}/serviceAccounts/${BUILD_SA}" \
+        --gcs-source-staging-dir "gs://${STAGING}/source" \
+        --gcs-log-dir "gs://${STAGING}/logs" \
+        --async \
+        --format='value(id)')"
+      echo "Cloud Build ID: ${BUILD_ID}"
+      echo "Logs: https://console.cloud.google.com/cloud-build/builds/${BUILD_ID}?project=${TF_VAR_project_id}"
+      i=0
+      while [ "$i" -lt 180 ]; do
+        STATUS="$(gcloud builds describe "${BUILD_ID}" --region=global --format='value(status)')"
+        echo "Build status: ${STATUS}"
+        case "${STATUS}" in
+          SUCCESS) exit 0 ;;
+          FAILURE|INTERNAL_ERROR|TIMEOUT|CANCELLED|EXPIRED)
+            echo "Cloud Build finished with ${STATUS}. Last lines of the build log:"
+            gcloud storage cat "gs://${STAGING}/logs/log-${BUILD_ID}.txt" | tail -n 60 || true
+            exit 1
+            ;;
+        esac
+        i=$((i + 1))
+        sleep 10
+      done
+      echo "Gave up waiting after 30 minutes; the build may still be running. Open the Logs link above."
+      exit 1
+
+"build:backend":
+  extends: .cloud-build
+  needs:
+    - "test:backend"
+    - job: "infra:apply"
+      optional: true
+  variables:
+    IMAGE_NAME: backend
+    DOCKERFILE: backend/api/Dockerfile
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-backend
+
+"build:agents":
+  extends: .cloud-build
+  needs:
+    - "test:agents"
+    - job: "infra:apply"
+      optional: true
+  variables:
+    IMAGE_NAME: agents
+    DOCKERFILE: agents/Dockerfile
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-agents
+
+"build:reindex-knowledge":
+  extends: .cloud-build
+  needs:
+    - "test:reindex-knowledge"
+    - job: "infra:apply"
+      optional: true
+  variables:
+    IMAGE_NAME: reindex-knowledge
+    DOCKERFILE: jobs/scheduled/reindex-knowledge/Dockerfile
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-reindex
+
+"build:embed-article":
+  extends: .cloud-build
+  needs:
+    - "test:embed-article"
+    - job: "infra:apply"
+      optional: true
+  variables:
+    IMAGE_NAME: embed-article
+    DOCKERFILE: jobs/events/embed-article/Dockerfile
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-embed
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Deploy to dev (main only, automatic). Terraform created the services and jobs with placeholder images and ignores
+# the image field; these jobs roll the real image (G4).
+# ---------------------------------------------------------------------------------------------------------------------
+.deploy:
+  extends: .gcp-auth
+  stage: deploy
+  environment:
+    name: dev
+
+# The sign-in gate's shared password: copies the masked APP_PASSWORD CI/CD variable into Secret Manager when it
+# differs from the stored value, then rolls a new backend and agents revision (Cloud Run reads "latest" when a
+# revision starts). Runs on every main pipeline before the backend and agents deploys. Never echo the value.
+"deploy:app-password":
+  extends: .deploy
+  needs:
+    - job: "infra:apply"
+      optional: true
+  resource_group: deploy-app-password
+  script:
+    - |
+      set -eu
+      SECRET="${PREFIX}-app-password"
+      APP_PASSWORD="${APP_PASSWORD:-}"
+      if [ "${#APP_PASSWORD}" -lt 12 ]; then
+        echo "The APP_PASSWORD CI/CD variable is missing or shorter than 12 characters."
+        echo "Set it in Settings -> CI/CD -> Variables (masked, hidden, protected): see the header of .gitlab-ci.yml."
+        exit 1
+      fi
+      if ! CURRENT="$(gcloud secrets versions access latest --secret="${SECRET}" 2>/dev/null)"; then
+        echo "Secret ${SECRET} not found in ${TF_VAR_project_id}. Run infra:apply first (codebase/infra/README.md)."
+        exit 1
+      fi
+      if [ "${CURRENT}" = "${APP_PASSWORD}" ]; then
+        echo "${SECRET} is up to date."
+        exit 0
+      fi
+      VERSION="$(printf '%s' "${APP_PASSWORD}" | gcloud secrets versions add "${SECRET}" --data-file=- --format='value(name)')"
+      VERSION="${VERSION##*/}"
+      echo "Stored ${SECRET} version ${VERSION}. Rolling new revisions so they read it."
+      for SERVICE in "${PREFIX}-backend" "${PREFIX}-agents"; do
+        gcloud run services update "${SERVICE}" --region "${REGION}" --update-labels "app-password-version=${VERSION}"
+      done
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+# Migrations and the idempotent seed run inside the VPC, as a Cloud Run job with the backend image, before the
+# backend is updated.
+"deploy:migrate":
+  extends: .deploy
+  needs: ["build:backend"]
+  resource_group: deploy-migrate
+  script:
+    - gcloud run jobs update "${PREFIX}-db-migrate" --region "${REGION}" --image "${AR_REPO}/backend:${CI_COMMIT_SHA}"
+    - gcloud run jobs execute "${PREFIX}-db-migrate" --region "${REGION}" --wait
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-backend
+
+"deploy:backend":
+  extends: .deploy
+  needs: ["deploy:migrate", "deploy:app-password"]
+  resource_group: deploy-backend
+  script:
+    - gcloud run services update "${PREFIX}-backend" --region "${REGION}" --image "${AR_REPO}/backend:${CI_COMMIT_SHA}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-backend
+
+"deploy:agents":
+  extends: .deploy
+  needs: ["build:agents", "deploy:app-password"]
+  resource_group: deploy-agents
+  script:
+    - gcloud run services update "${PREFIX}-agents" --region "${REGION}" --image "${AR_REPO}/agents:${CI_COMMIT_SHA}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-agents
+
+"deploy:embed-article":
+  extends: .deploy
+  needs: ["build:embed-article"]
+  resource_group: deploy-embed-article
+  script:
+    - >-
+      gcloud run services update "${PREFIX}-embed-article" --region "${REGION}"
+      --image "${AR_REPO}/embed-article:${CI_COMMIT_SHA}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-embed
+
+"deploy:reindex-knowledge":
+  extends: .deploy
+  needs: ["build:reindex-knowledge"]
+  resource_group: deploy-reindex-knowledge
+  script:
+    - >-
+      gcloud run jobs update "${PREFIX}-reindex-knowledge" --region "${REGION}"
+      --image "${AR_REPO}/reindex-knowledge:${CI_COMMIT_SHA}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-reindex
+
+# The seed inserts articles without embeddings. After a migrate (and/or a new reindex image), start the reindex job
+# without waiting. Skipped while the reindex job still has its placeholder image (its first deploy has not run).
+"deploy:seed-embeddings":
+  extends: .deploy
+  needs:
+    - job: "deploy:migrate"
+      optional: true
+    - job: "deploy:reindex-knowledge"
+      optional: true
+  resource_group: deploy-reindex-knowledge
+  script:
+    - |
+      set -eu
+      JOB="${PREFIX}-reindex-knowledge"
+      CURRENT="$(gcloud run jobs describe "${JOB}" --region "${REGION}" \
+        --format='value(spec.template.spec.template.spec.containers[0].image)')"
+      echo "Current ${JOB} image: ${CURRENT:-unknown}"
+      case "${CURRENT}" in
+        ""|*cloudrun/container*)
+          echo "The reindex job has no app image yet; skipping. It runs after its first deploy or nightly."
+          exit 0
+          ;;
+      esac
+      gcloud run jobs execute "${JOB}" --region "${REGION}" --async
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-seed
+
+# The bucket name has a random suffix, so it is found by its label. Hashed assets (assets/) are uploaded first and
+# cached for a year; old ones are kept so pages already open keep working. Other files (favicon …) get no-cache, so
+# a deploy shows up on the next page load. index.html gets no-store: SPA deep links (/c/<id>, /explore) are served
+# by the load balancer's 404 -> /index.html rule, and a browser revalidating a cached copy (If-None-Match on reload)
+# gets the bucket's 304 rewritten to an empty 200, a blank page. With no-store the browser never revalidates.
+# index.html is copied last with cp, so its metadata is rewritten even when its content did not change.
+"deploy:frontend":
+  extends: .deploy
+  needs:
+    - job: "test:frontend"
+      artifacts: true
+    - job: "infra:apply"
+      optional: true
+  resource_group: deploy-frontend
+  script:
+    - |
+      set -eu
+      BUCKET="$(gcloud storage buckets list --filter='labels.role=frontend' --format='value(name)' | head -n 1)"
+      if [ -z "${BUCKET}" ]; then
+        echo "No bucket labelled role=frontend in ${TF_VAR_project_id}. Run infra:apply first (codebase/infra/README.md)."
+        exit 1
+      fi
+      if [ -d codebase/frontend/dist/assets ]; then
+        gcloud storage rsync codebase/frontend/dist/assets "gs://${BUCKET}/assets" --recursive \
+          --cache-control="public, max-age=31536000, immutable"
+      fi
+      gcloud storage rsync codebase/frontend/dist "gs://${BUCKET}" --recursive --exclude='^(assets/|index\.html$)' \
+        --delete-unmatched-destination-objects --cache-control="no-cache, max-age=0"
+      gcloud storage cp codebase/frontend/dist/index.html "gs://${BUCKET}/index.html" --cache-control="no-store"
+      echo "Deployed to gs://${BUCKET}"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+      changes: *paths-frontend
